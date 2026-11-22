@@ -32,6 +32,7 @@ class Monitor:
     period: int = 60
     port: str | None = None
     latest: float | None = None
+    raw: deque = field(default_factory=lambda: deque(maxlen=1800))
     base: deque = field(default_factory=lambda: deque(maxlen=1500))
     hourly: deque = field(default_factory=lambda: deque(maxlen=1000))
     daily: deque = field(default_factory=lambda: deque(maxlen=730))
@@ -67,6 +68,7 @@ class Monitor:
         at = at or datetime.now()
         with self._lock:
             self.latest = db
+            self.raw.append((at, db))
             if self._base_start is None:
                 self._base_start = at
             self._buffer.append(db)
@@ -117,7 +119,7 @@ class Monitor:
 
     def snapshot(self):
         with self._lock:
-            return self.latest, self.port, self.low, self.high, list(self.base), list(self.hourly), list(self.daily)
+            return self.latest, self.port, self.low, self.high, list(self.raw), list(self.base), list(self.hourly), list(self.daily)
 
     def csv(self) -> bytes:
         with self._lock: rows = [("LAeqT", x) for x in self.base] + [("LAeq 1h", x) for x in self.hourly] + [("LAeq giornaliero", x) for x in self.daily]
@@ -131,11 +133,10 @@ class Monitor:
 monitor = Monitor()
 def available_ports(): return {p.device: f"{p.device} - {p.description}" for p in list_ports.comports()}
 
-ui.colors(primary="#0d6b66", secondary="#1565c0", positive="#15803d", negative="#dc2626")
-ui.add_head_html("<style>body{background:#f5f7f9}.top{background:#073b3a;color:white}.value{font-size:2.4rem;font-weight:700}.zone{border-radius:999px;padding:6px 12px;font-weight:700}</style>")
-
 @ui.page("/")
 def page():
+    ui.colors(primary="#0d6b66", secondary="#1565c0", positive="#15803d", negative="#dc2626")
+    ui.add_head_html("<style>body{background:#f5f7f9}.top{background:#073b3a;color:white}.value{font-size:2.4rem;font-weight:700}.zone{border-radius:999px;padding:6px 12px;font-weight:700}</style>")
     with ui.header().classes("top items-center justify-between px-6"):
         ui.label("🎚️  Noise Detection Board").classes("text-h6 font-bold")
         state = ui.label("● Disconnesso").classes("text-grey-4")
@@ -147,24 +148,27 @@ def page():
                 connect = ui.button("Connetti", icon="link")
                 disconnect = ui.button("Disconnetti", icon="link_off").props("outline color=negative")
                 ui.space(); ui.button("Esporta CSV", icon="download", on_click=lambda: ui.download(monitor.csv(), "laeq_export.csv", "text/csv"))
+        with ui.card().classes("w-full rounded-2xl p-5"):
+            with ui.row().classes("w-full items-center gap-5"):
+                ui.label("Impostazioni").classes("text-h6 font-bold")
+                low = ui.number("Soglia 1 [dB]", value=80, min=0, max=160).classes("w-48")
+                high = ui.number("Soglia 2 [dB]", value=100, min=0, max=160).classes("w-48")
+                period = ui.select({60:"1 minuto",300:"5 minuti",900:"15 minuti",1800:"30 minuti"}, value=60, label="Tempo di integrazione (T)").classes("w-52")
         with ui.row().classes("w-full gap-5"):
-            with ui.card().classes("grow rounded-2xl p-5"):
+            with ui.card().classes("w-full rounded-2xl p-5"):
                 ui.label("Livello istantaneo SPL").classes("text-grey-7")
                 current = ui.label("--,- dB").classes("value")
                 zone = ui.label("In attesa di campioni").classes("zone bg-grey-3 text-grey-8 self-start")
-            with ui.card().classes("grow rounded-2xl p-5"):
-                ui.label("Soglia 1").classes("text-grey-7"); low = ui.number("dB", value=80, min=0, max=160).classes("w-full")
-                led1 = ui.label("LED verde: zona sicura").classes("text-positive")
-            with ui.card().classes("grow rounded-2xl p-5"):
-                ui.label("Soglia 2").classes("text-grey-7"); high = ui.number("dB", value=100, min=0, max=160).classes("w-full")
-                led2 = ui.label("LED rosso: non attivo").classes("text-grey-7")
-        with ui.card().classes("w-full rounded-2xl p-5"):
-            with ui.row().classes("w-full items-center justify-between"):
-                ui.label("Andamento temporale LAeq").classes("text-h6 font-bold")
-                period = ui.select({60:"1 minuto",300:"5 minuti",900:"15 minuti",1800:"30 minuti"}, value=60, label="Tempo base LAeqT").classes("w-52")
-            chart = ui.echart({"tooltip":{"trigger":"axis"},"legend":{"data":["LAeqT","LAeq 1h","LAeq giornaliero"]},"xAxis":{"type":"category","data":[]},"yAxis":{"type":"value","name":"dB","min":0,"max":120},"series":[{"name":"LAeqT","type":"line","data":[],"smooth":True},{"name":"LAeq 1h","type":"line","data":[],"smooth":True},{"name":"LAeq giornaliero","type":"line","data":[],"smooth":True}]}).classes("w-full h-96")
-        ui.label("Tre zone: verde sotto soglia 1, ambra tra le soglie, rosso sopra soglia 2.").classes("text-caption text-grey-7")
 
+        def make_chart(title: str, color: str):
+            with ui.card().classes("w-full rounded-2xl p-5"):
+                ui.label(title).classes("text-h6 font-bold")
+                return ui.echart({"tooltip":{"trigger":"axis"},"grid":{"left":70,"right":24,"top":28,"bottom":62},"xAxis":{"type":"category","name":"Data / ora","nameLocation":"middle","nameGap":38,"data":[]},"yAxis":{"type":"value","name":"Livello [dB]","min":0,"max":120},"series":[{"type":"line","data":[],"smooth":True,"showSymbol":True,"symbolSize":7,"itemStyle":{"color":color}}]}).classes("w-full h-72")
+        with ui.column().classes("w-full gap-5"):
+            raw_chart = make_chart("Valore grezzo istantaneo SPL", "#64748b")
+            base_chart = make_chart("LAeqT", "#0d6b66")
+            hourly_chart = make_chart("LAeq 1 ora", "#1565c0")
+            daily_chart = make_chart("LAeq giornaliero", "#f59e0b")
     def do_connect():
         if not selector.value: ui.notify("Seleziona una porta COM", type="warning"); return
         try: monitor.connect(selector.value); ui.notify(f"Connesso a {selector.value}", type="positive")
@@ -174,7 +178,7 @@ def page():
     def refresh():
         try: monitor.configure(float(low.value), float(high.value), int(period.value))
         except ValueError as error: ui.notify(str(error), type="warning"); return
-        latest, port, first, second, base, hourly, daily = monitor.snapshot()
+        latest, port, first, second, raw, base, hourly, daily = monitor.snapshot()
         current.text = "--,- dB" if latest is None else f"{latest:.1f}".replace(".", ",") + " dB"
         state.text = f"● Connesso: {port}" if port else "● Disconnesso"
         state.classes(replace="text-positive" if port else "text-grey-4")
@@ -183,13 +187,14 @@ def page():
         elif latest < second: text, css = "● ZONA AMBRA - attenzione", "zone bg-amber-1 text-amber-10 self-start"
         else: text, css = "● ZONA ROSSA - soglia 2 superata", "zone bg-red-1 text-negative self-start"
         zone.text, zone.classes = text, css
-        led1.text = f"LED verde: attivo sotto {first:.0f} dB"; active = latest is not None and latest >= second
-        led2.text = f"LED rosso: {'ATTIVO' if active else 'non attivo'} sopra {second:.0f} dB"; led2.classes(replace="text-negative font-bold" if active else "text-grey-7")
-        all_dates = sorted({x.timestamp for series in (base,hourly,daily) for x in series})
-        chart.options["xAxis"]["data"] = [x.strftime("%d/%m %H:%M") for x in all_dates]
-        for n, series in enumerate((base,hourly,daily)):
-            values = {x.timestamp:round(x.db,1) for x in series}; chart.options["series"][n]["data"] = [values.get(x) for x in all_dates]
-        chart.update()
+        def update_chart(chart, values):
+            chart.options["xAxis"]["data"] = [timestamp.strftime("%d/%m %H:%M") for timestamp, _ in values]
+            chart.options["series"][0]["data"] = [round(db, 1) for _, db in values]
+            chart.update()
+        update_chart(raw_chart, raw)
+        update_chart(base_chart, [(item.timestamp, item.db) for item in base])
+        update_chart(hourly_chart, [(item.timestamp, item.db) for item in hourly])
+        update_chart(daily_chart, [(item.timestamp, item.db) for item in daily])
         new_ports = available_ports()
         if new_ports != selector.options: selector.options = new_ports; selector.update()
     ui.timer(1.0, refresh)
