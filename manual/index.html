@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manuale utente · Noise Detection Board</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #172d35; background: #edf3f4; }
+    body { margin: 0; line-height: 1.65; }
+    header { background: #102e36; color: white; }
+    header > div, main { width: min(52rem, calc(100% - 2.5rem)); margin: auto; }
+    header > div { padding: 2rem 0; }
+    header p { margin: .25rem 0 0; color: #c4e6e5; }
+    h1 { margin: 0; font-size: clamp(1.8rem, 5vw, 2.8rem); line-height: 1.15; }
+    h2 { margin: 0 0 .6rem; font-size: 1.35rem; line-height: 1.35; }
+    main { padding: 1.5rem 0 3rem; }
+    nav { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin-bottom: 1.5rem; }
+    a { color: #0d6b66; text-underline-offset: .2em; }
+    section { margin-bottom: 1rem; padding: clamp(1rem, 3vw, 1.75rem); border: 1px solid #d5e2e5;
+              border-radius: 1rem; background: white; }
+    p { margin: .7rem 0; }
+    figure { margin: 1.15rem 0 0; }
+    figure img { display: block; width: 100%; height: auto; border-radius: .65rem; }
+    figure img.panel { max-width: 29rem; }
+    figcaption { margin-top: .5rem; font-size: .9rem; color: #47616b; }
+    table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+    th, td { padding: .5rem .65rem; text-align: left; vertical-align: top; border-bottom: 1px solid #d5e2e5; }
+    th { color: #174c51; }
+    @media (max-width: 38rem) { th, td { padding: .45rem .3rem; font-size: .9rem; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Manuale utente</h1>
+      <p>Noise Detection Board v1.0</p>
+    </div>
+  </header>
+  <main>
+    <nav aria-label="Indice del manuale">
+      <a href="#connessione">Connessione</a>
+      <a href="#misura">Misura e soglie</a>
+      <a href="#grafici">Grafici e finestre</a>
+      <a href="#dati">Log, CSV e pulizia</a>
+    </nav>
+
+    <section id="connessione">
+      <h2>Collegare il dispositivo</h2>
+      <p>Collega la scheda al computer e, nel pannello <strong>Connessione seriale</strong>,
+        scegli la porta COM associata al dispositivo. La dashboard usa 115200 baud.
+        Premi <strong>Connetti</strong> e attendi che in alto compaia il nome della porta.
+        Appena arriva un campione valido, il pannello SPL mostra il livello misurato in dB.
+        Usa <strong>Disconnetti</strong> per interrompere la lettura dalla porta.</p>
+      <figure>
+        <img src="connessione-impostazioni.png" alt="Selettore della porta COM, pulsanti di connessione e campi delle impostazioni di misura" loading="lazy">
+        <figcaption>Esempio dei controlli di connessione e misura. Nella dashboard attuale sono disposti nella colonna sinistra.</figcaption>
+      </figure>
+    </section>
+
+    <section id="misura">
+      <h2>Leggere il livello sonoro e impostare le soglie</h2>
+      <p>Il riquadro <strong>Livello istantaneo SPL</strong> mostra l’ultimo campione ricevuto.
+        Il suo sfondo è verde sotto la prima soglia, ambra dalla prima alla seconda soglia
+        e rosso dalla seconda soglia in poi. Puoi regolare entrambi i limiti in
+        <strong>Impostazioni di misura</strong>. La soglia 1 deve essere inferiore alla soglia 2.</p>
+      <p>Il <strong>Tempo di integrazione (T)</strong> stabilisce quanto dura un ciclo del
+        LAeq, cioè il calcolo del livello sonoro equivalente. Puoi scegliere da 1 a 10 minuti,
+        con incrementi di un minuto. Il valore iniziale è 5 minuti. Se lo cambi durante
+        l’acquisizione, il ciclo in corso riparte al prossimo campione e i cicli già completati restano disponibili.</p>
+      <figure>
+        <img class="panel" src="livello-istantaneo.png" alt="Pannello SPL con valore di 30,9 dB e indicatore verde" loading="lazy">
+        <figcaption>Il pannello SPL quando il livello è sotto la prima soglia.</figcaption>
+      </figure>
+    </section>
+
+    <section id="grafici">
+      <h2>Leggere i grafici e scegliere quanto storico vedere</h2>
+      <p><strong>SPL in tempo reale</strong> mostra i singoli campioni e colora ogni tratto
+        secondo le soglie. <strong>LAeq,cycle</strong> aggiunge un punto quando si completa un
+        ciclo. I grafici <strong>LAeq 1 ora</strong> e <strong>LAeq giornaliero</strong>
+        mostrano le rispettive aggregazioni man mano che diventano disponibili.</p>
+      <p>Ogni grafico ha un menu <strong>Finestra temporale</strong> indipendente. La scelta
+        cambia quanto storico vedi. Le misure restano in memoria fino al limite massimo
+        del rispettivo grafico, anche se scegli una finestra più breve.</p>
+      <table>
+        <thead>
+          <tr><th scope="col">Grafico</th><th scope="col">Finestre disponibili</th><th scope="col">Predefinita</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">SPL in tempo reale</th><td>1, 5, 15 minuti o 1 ora</td><td>1 minuto</td></tr>
+          <tr><th scope="row">LAeq,cycle</th><td>5, 15 minuti o 1 ora</td><td>5 minuti</td></tr>
+          <tr><th scope="row">LAeq 1 ora</th><td>1, 3 o 7 giorni</td><td>1 giorno</td></tr>
+          <tr><th scope="row">LAeq giornaliero</th><td>1, 7, 15 o 30 giorni</td><td>1 giorno</td></tr>
+        </tbody>
+      </table>
+      <figure>
+        <img src="grafico-spl.png" alt="Grafico SPL con un tratto verde sotto la prima soglia e un tratto ambra durante il superamento" loading="lazy">
+        <figcaption>Esempio di un aumento del livello SPL che porta il grafico dalla fascia verde alla fascia ambra.</figcaption>
+      </figure>
+    </section>
+
+    <section id="dati">
+      <h2>Consultare il log, esportare o azzerare le misure</h2>
+      <p><strong>Mostra log</strong> apre una nuova scheda con le ultime 1.000 righe ricevute
+        dalla seriale. Usa la barra verticale per rileggere i messaggi precedenti. Se la porta
+        risulta connessa ma il pannello SPL è in attesa, il log ti permette di vedere
+        se stanno arrivando righe e se contengono una misura nel formato <code>[SPL: 30.9 dB]</code>.</p>
+      <p><strong>Esporta CSV</strong> scarica <code>noise_export.csv</code> con tutte le misure
+        ancora in memoria, compresi i campioni SPL e i valori LAeq. Se hai un’ora di SPL
+        in memoria e il grafico mostra solo l’ultimo minuto, il CSV include comunque l’intera ora.</p>
+      <p>Se vuoi conservare le misure, esportale prima di premere <strong>Pulisci grafici</strong>.
+        Questo comando cancella i campioni e gli aggregati in memoria e riavvia i calcoli.
+        Se il dispositivo è ancora connesso, i grafici e il CSV iniziano a popolarsi con i nuovi dati.</p>
+    </section>
+  </main>
+</body>
+</html>

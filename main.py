@@ -9,9 +9,10 @@ import threading
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import serial
-from nicegui import ui
+from nicegui import app, ui
 from serial.tools import list_ports
 
 SPL = re.compile(r"\[SPL:\s*([0-9]+(?:[.,][0-9]+)?)\s*dB\]", re.I)
@@ -320,6 +321,9 @@ def page():
                     "Esporta CSV", icon="download",
                     on_click=lambda: ui.download(monitor.csv(), "noise_export.csv", "text/csv"),
                 ).props("outline color=primary no-caps").classes("w-full")
+                ui.button("User Manual", icon="menu_book").props(
+                    'href="/manual/index.html" target="_blank" rel="noopener" flat color=primary no-caps',
+                ).classes("mt-3 w-full")
 
         def make_chart(title: str, color: str, windows: dict[int, str], *, live: bool = False):
             with ui.card().classes("dashboard-card surface chart-card"):
@@ -457,4 +461,5 @@ def serial_log_page():
     ui.timer(0.5, refresh_log)
 
 
+app.add_static_files("/manual", Path(__file__).resolve().parent / "manual")
 ui.run(title="Noise Detection Board", favicon="🎚️")
