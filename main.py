@@ -246,10 +246,13 @@ def page():
             .surface { border: 1px solid #d5e2e5; box-shadow: none; }
             .panel-title { font-size: 1rem; font-weight: 700; }
             .monitor-panel {
-                background: linear-gradient(120deg, #102e36, #174c51);
+                background: linear-gradient(120deg, #24313d, #3c4c58);
                 color: white;
             }
-            .monitor-label { color: #c4e6e5; font-weight: 600; }
+            .monitor-panel.spl-green { background: linear-gradient(120deg, #123828, #205d3b); }
+            .monitor-panel.spl-amber { background: linear-gradient(120deg, #4a2d0b, #814b10); }
+            .monitor-panel.spl-red { background: linear-gradient(120deg, #511e25, #872e37); }
+            .monitor-label { color: #f0f3f5; font-weight: 600; }
             .value { font-size: clamp(1.75rem, calc(4.5 * var(--dashboard-unit)), 6rem); font-weight: 700;
                      line-height: 1.05; font-variant-numeric: tabular-nums; }
             .zone { border-radius: 999px; padding: 6px 12px; font-weight: 700; }
@@ -268,10 +271,11 @@ def page():
         with ui.row().classes("items-center gap-3"):
             ui.icon("graphic_eq").classes("text-teal-2 text-2xl")
             ui.label("Noise Detection Board").classes("text-lg font-bold")
+            ui.label("v1.0").classes("text-sm text-teal-2")
         state = ui.label("● Disconnesso").classes("text-grey-4")
     with ui.element("main").classes("dashboard"):
         with ui.element("aside").classes("controls"):
-            with ui.card().classes("dashboard-card monitor-panel shadow-none"):
+            with ui.card().classes("dashboard-card monitor-panel shadow-none") as monitor_panel:
                 ui.label("Livello istantaneo SPL").classes("monitor-label")
                 current = ui.label("--,- dB").classes("value")
                 zone = ui.label("In attesa di campioni").classes("zone bg-grey-3 text-grey-8 self-start")
@@ -341,12 +345,17 @@ def page():
         current.text = "--,- dB" if latest is None else f"{latest:.1f}".replace(".", ",") + " dB"
         state.text = f"● Connesso: {port}" if port else "● Disconnesso"
         state.classes(replace="text-positive" if port else "text-grey-4")
-        if latest is None: text, css = "In attesa di campioni", "zone bg-grey-3 text-grey-8 self-start"
-        elif latest < first: text, css = "● ZONA VERDE - sotto soglia 1", "zone bg-green-1 text-positive self-start"
-        elif latest < second: text, css = "● ZONA AMBRA - attenzione", "zone bg-amber-1 text-amber-10 self-start"
-        else: text, css = "● ZONA ROSSA - soglia 2 superata", "zone bg-red-1 text-negative self-start"
+        if latest is None:
+            text, css, panel_color = "In attesa di campioni", "bg-grey-3 text-grey-8", ""
+        elif latest < first:
+            text, css, panel_color = "● ZONA VERDE - sotto soglia 1", "bg-green-1 text-positive", "spl-green"
+        elif latest < second:
+            text, css, panel_color = "● ZONA AMBRA - attenzione", "bg-amber-1 text-amber-10", "spl-amber"
+        else:
+            text, css, panel_color = "● ZONA ROSSA - soglia 2 raggiunta", "bg-red-1 text-negative", "spl-red"
         zone.text = text
-        zone.classes(replace=css)
+        zone.classes(replace=f"zone {css} self-start")
+        monitor_panel.classes(remove="spl-green spl-amber spl-red", add=panel_color)
         def update_chart(chart, values, *, thresholds: tuple[float, float] | None = None):
             options = dict(chart.options)
             if thresholds is None:
