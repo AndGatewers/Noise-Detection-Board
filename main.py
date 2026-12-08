@@ -8,7 +8,7 @@ import re
 import threading
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import serial
 from nicegui import ui
@@ -176,60 +176,90 @@ def page():
     ui.colors(primary="#0d6b66", secondary="#1565c0", positive="#15803d", negative="#dc2626")
     ui.add_head_html("""
         <style>
+            :root {
+                --dashboard-unit: min(1vw, 1.65dvh);
+                --dashboard-gap: clamp(6px, var(--dashboard-unit), 22px);
+                --dashboard-header: clamp(36px, calc(3.8 * var(--dashboard-unit)), 88px);
+            }
             body { background: #edf3f4; color: #172d35; }
-            .top { background: #102e36; color: white; min-height: 64px; }
+            .nicegui-content:has(> .dashboard) { padding: 0; gap: 0; }
+            .top {
+                background: #102e36; color: white;
+                height: var(--dashboard-header);
+                padding: 0 var(--dashboard-gap);
+            }
+            .dashboard {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+                width: 100%;
+                height: calc(100dvh - var(--dashboard-header));
+                padding: var(--dashboard-gap);
+                gap: var(--dashboard-gap);
+            }
+            .controls {
+                display: flex; flex-direction: column; min-width: 0;
+                gap: var(--dashboard-gap);
+            }
+            .dashboard-card {
+                padding: var(--dashboard-gap);
+                gap: calc(var(--dashboard-gap) * 0.6);
+                border-radius: var(--dashboard-gap);
+            }
             .surface { border: 1px solid #d5e2e5; box-shadow: none; }
             .panel-title { font-size: 1rem; font-weight: 700; }
             .monitor-panel {
                 background: linear-gradient(120deg, #102e36, #174c51);
                 color: white;
-                border-radius: 20px;
-                min-height: 170px;
             }
             .monitor-label { color: #c4e6e5; font-weight: 600; }
-            .value { font-size: clamp(2.6rem, 7vw, 4.5rem); font-weight: 700;
+            .value { font-size: clamp(1.75rem, calc(4.5 * var(--dashboard-unit)), 6rem); font-weight: 700;
                      line-height: 1.05; font-variant-numeric: tabular-nums; }
             .zone { border-radius: 999px; padding: 6px 12px; font-weight: 700; }
-            .chart-grid { display: grid; width: 100%; gap: 16px;
-                          grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
-            .chart-live { grid-column: 1 / -1; }
-            .controls { display: grid; width: 100%; gap: 16px;
-                        grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+            .chart-grid {
+                display: grid; min-width: 0; min-height: 0; gap: var(--dashboard-gap);
+                grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr));
+            }
+            .chart-card {
+                display: grid; min-width: 0; min-height: 0;
+                grid-template-rows: auto minmax(0, 1fr);
+            }
+            .chart-canvas { width: 100%; height: 100%; min-width: 0; min-height: 0; }
         </style>
     """)
-    with ui.header().classes("top items-center justify-between px-6"):
+    with ui.header().classes("top items-center justify-between"):
         with ui.row().classes("items-center gap-3"):
             ui.icon("graphic_eq").classes("text-teal-2 text-2xl")
             ui.label("Noise Detection Board").classes("text-lg font-bold")
         state = ui.label("● Disconnesso").classes("text-grey-4")
-    with ui.column().classes("w-full max-w-7xl mx-auto p-3 sm:p-5 gap-4"):
-        with ui.card().classes("monitor-panel w-full p-5 sm:p-7 gap-3 shadow-none"):
-            with ui.row().classes("w-full items-center justify-between gap-3"):
+    with ui.element("main").classes("dashboard"):
+        with ui.element("aside").classes("controls"):
+            with ui.card().classes("dashboard-card monitor-panel shadow-none"):
                 ui.label("Livello istantaneo SPL").classes("monitor-label")
-                ui.button("Esporta CSV", icon="download", on_click=lambda: ui.download(monitor.csv(), "laeq_export.csv", "text/csv")).props("outline color=white no-caps")
-            current = ui.label("--,- dB").classes("value")
-            zone = ui.label("In attesa di campioni").classes("zone bg-grey-3 text-grey-8 self-start")
-        with ui.element("div").classes("controls"):
-            with ui.card().classes("surface min-w-0 rounded-2xl p-4 gap-3"):
+                current = ui.label("--,- dB").classes("value")
+                zone = ui.label("In attesa di campioni").classes("zone bg-grey-3 text-grey-8 self-start")
+                ui.button("Esporta CSV", icon="download", on_click=lambda: ui.download(monitor.csv(), "laeq_export.csv", "text/csv")).props("outline dense color=white no-caps").classes("self-start px-2")
+            with ui.card().classes("dashboard-card surface"):
                 with ui.row().classes("w-full items-center justify-between"):
                     ui.label("Connessione seriale").classes("panel-title")
                     ui.label(f"{BAUDRATE} baud").classes("text-sm text-grey-7")
                 selector = ui.select(available_ports(), label="Porta COM").props("outlined dense").classes("w-full")
                 with ui.row().classes("items-center gap-2"):
-                    connect = ui.button("Connetti", icon="link").props("unelevated no-caps")
-                    disconnect = ui.button("Disconnetti", icon="link_off").props("flat color=negative no-caps")
-            with ui.card().classes("surface min-w-0 rounded-2xl p-4 gap-3"):
+                    connect = ui.button("Connetti", icon="link").props("unelevated dense no-caps").classes("px-2")
+                    disconnect = ui.button("Disconnetti", icon="link_off").props("flat dense color=negative no-caps").classes("px-2")
+            with ui.card().classes("dashboard-card surface"):
                 ui.label("Impostazioni di misura").classes("panel-title")
                 with ui.element("div").classes("grid w-full grid-cols-2 gap-3"):
                     low = ui.number("Soglia 1 [dB]", value=80, min=0, max=160).props("outlined dense").classes("min-w-0")
                     high = ui.number("Soglia 2 [dB]", value=100, min=0, max=160).props("outlined dense").classes("min-w-0")
                     period = ui.select({60:"1 minuto",300:"5 minuti",900:"15 minuti",1800:"30 minuti"}, value=300, label="Tempo di integrazione (T)").props("outlined dense").classes("col-span-2 min-w-0")
+                time_window = ui.select(
+                    {0: "Tutti i dati disponibili", 5: "Ultimi 5 minuti",
+                     15: "Ultimi 15 minuti", 60: "Ultima ora", 1440: "Ultime 24 ore"},
+                    value=0, label="Finestra temporale dei grafici",
+                ).props("outlined dense").classes("w-full")
 
         def make_chart(title: str, color: str, *, live: bool = False):
-            card = ui.card().classes("surface min-w-0 rounded-2xl p-4 gap-1")
-            if live:
-                card.classes("chart-live")
-            with card:
+            with ui.card().classes("dashboard-card surface chart-card"):
                 ui.label(title).classes("panel-title")
                 series = {
                     "type": "line", "data": [], "smooth": True, "showSymbol": True,
@@ -241,13 +271,13 @@ def page():
                     "animation": not live,
                     "color": [color],
                     "tooltip": {"trigger": "item" if live else "axis", "confine": True},
-                    "grid": {"left": 52, "right": 34, "top": 36, "bottom": 62},
+                    "grid": {"left": 42, "right": 28, "top": 26, "bottom": 48},
                     "xAxis": {"type": "time" if live else "category", "name": "Data / ora", "nameLocation": "middle",
-                              "nameGap": 33, "axisLabel": {"hideOverlap": True}, "data": []},
+                              "nameGap": 26, "axisLabel": {"hideOverlap": True}, "data": []},
                     "yAxis": {"type": "value", "name": "Livello [dB]", "min": 0, "max": 120,
                               "splitLine": {"lineStyle": {"color": "#e6eef0"}}},
                     "series": spl_series([], (monitor.low, monitor.high)) if live else [series],
-                }).classes("w-full h-80" if live else "w-full h-64")
+                }).classes("chart-canvas")
         with ui.element("div").classes("chart-grid"):
             raw_chart = make_chart("SPL in tempo reale", "#0d827b", live=True)
             base_chart = make_chart("LAeq,cycle", "#0d6b66")
@@ -293,11 +323,23 @@ def page():
                 chart.update()
                 if thresholds is not None:
                     chart.run_chart_method("dispatchAction", {"type": "hideTip"})
-        raw_values = raw or ([(datetime.now(), latest)] if latest is not None else [])
+        now = datetime.now()
+        cutoff = now - timedelta(minutes=time_window.value) if time_window.value else None
+        raw_values = raw or ([(now, latest)] if latest is not None else [])
+        if cutoff is not None:
+            raw_values = [(timestamp, db) for timestamp, db in raw_values if cutoff <= timestamp <= now]
+
+        def visible_laeq(values: list[Value]) -> list[tuple[datetime, float]]:
+            return [
+                (item.timestamp, item.db) for item in values
+                if cutoff is None
+                or (item.timestamp <= now and item.timestamp + timedelta(seconds=item.seconds) > cutoff)
+            ]
+
         update_chart(raw_chart, raw_values, thresholds=(first, second))
-        update_chart(base_chart, [(item.timestamp, item.db) for item in base])
-        update_chart(hourly_chart, [(item.timestamp, item.db) for item in hourly])
-        update_chart(daily_chart, [(item.timestamp, item.db) for item in daily])
+        update_chart(base_chart, visible_laeq(base))
+        update_chart(hourly_chart, visible_laeq(hourly))
+        update_chart(daily_chart, visible_laeq(daily))
         new_ports = available_ports()
         if new_ports != selector.options: selector.options = new_ports; selector.update()
     ui.timer(1.0, refresh)
