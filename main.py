@@ -135,6 +135,20 @@ class Monitor:
             except (serial.SerialException, OSError):
                 self.disconnect(); return
 
+    def clear_measurements(self) -> None:
+        with self._lock:
+            self.latest = None
+            self.raw.clear()
+            self.base.clear()
+            self.hourly.clear()
+            self.daily.clear()
+            self._buffer.clear()
+            self._hour.clear()
+            self._day.clear()
+            self._base_start = None
+            self._hour_start = None
+            self._day_start = None
+
     def snapshot(self):
         with self._lock:
             self._prune_history(datetime.now())
@@ -143,11 +157,14 @@ class Monitor:
     def csv(self) -> bytes:
         with self._lock:
             self._prune_history(datetime.now())
+            raw = list(self.raw)
             rows = [("LAeqT", x) for x in self.base] + [("LAeq 1h", x) for x in self.hourly] + [("LAeq giornaliero", x) for x in self.daily]
         out = io.StringIO(newline=""); writer = csv.writer(out, delimiter=";")
-        writer.writerow(["timestamp", "aggregazione", "laeq_dB", "durata_s"])
+        writer.writerow(["timestamp", "aggregazione", "laeq_dB", "durata_s", "spl_dB"])
+        for timestamp, db in raw:
+            writer.writerow([timestamp.isoformat(sep=" ", timespec="microseconds"), "SPL grezzo", "", "", str(db).replace(".", ",")])
         for name, item in rows:
-            writer.writerow([item.timestamp.strftime("%Y-%m-%d %H:%M:%S"), name, f"{item.db:.2f}".replace(".", ","), item.seconds])
+            writer.writerow([item.timestamp.strftime("%Y-%m-%d %H:%M:%S"), name, f"{item.db:.2f}".replace(".", ","), item.seconds, ""])
         return out.getvalue().encode("utf-8-sig")
 
 
@@ -258,7 +275,6 @@ def page():
                 ui.label("Livello istantaneo SPL").classes("monitor-label")
                 current = ui.label("--,- dB").classes("value")
                 zone = ui.label("In attesa di campioni").classes("zone bg-grey-3 text-grey-8 self-start")
-                ui.button("Esporta CSV", icon="download", on_click=lambda: ui.download(monitor.csv(), "laeq_export.csv", "text/csv")).props("outline dense color=white no-caps").classes("self-start px-2")
             with ui.card().classes("dashboard-card surface"):
                 with ui.row().classes("w-full items-center justify-between"):
                     ui.label("Connessione seriale").classes("panel-title")
@@ -273,6 +289,15 @@ def page():
                     low = ui.number("Soglia 1 [dB]", value=80, min=0, max=160).props("outlined dense").classes("min-w-0")
                     high = ui.number("Soglia 2 [dB]", value=100, min=0, max=160).props("outlined dense").classes("min-w-0")
                     period = ui.select({60:"1 minuto",300:"5 minuti",900:"15 minuti",1800:"30 minuti"}, value=300, label="Tempo di integrazione (T)").props("outlined dense").classes("col-span-2 min-w-0")
+            with ui.column().classes("mt-auto w-full gap-2"):
+                clear_charts = ui.button("Pulisci grafici", icon="cleaning_services").props(
+                    "outline color=primary no-caps",
+                ).classes("w-full")
+                ui.button(
+                    "Esporta CSV", icon="download",
+                    on_click=lambda: ui.download(monitor.csv(), "noise_export.csv", "text/csv"),
+                ).props("outline color=primary no-caps").classes("w-full")
+
         def make_chart(title: str, color: str, windows: dict[int, str], *, live: bool = False):
             with ui.card().classes("dashboard-card surface chart-card"):
                 with ui.row().classes("w-full items-center justify-between gap-2"):
@@ -360,6 +385,11 @@ def page():
         update_chart(daily_chart, visible_laeq(daily, daily_window.value))
         new_ports = available_ports()
         if new_ports != selector.options: selector.options = new_ports; selector.update()
+    def clear_chart_view():
+        monitor.clear_measurements()
+        refresh()
+
+    clear_charts.on_click(clear_chart_view)
     ui.timer(1.0, refresh)
 
 ui.run(title="Noise Detection Board", favicon="🎚️")
