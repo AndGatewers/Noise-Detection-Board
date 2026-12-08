@@ -16,6 +16,9 @@ from serial.tools import list_ports
 
 SPL = re.compile(r"\[SPL:\s*([0-9]+(?:[.,][0-9]+)?)\s*dB\]", re.I)
 BAUDRATE = 115200
+SHORT_WINDOWS = {5: "5 minuti", 15: "15 minuti", 60: "1 ora"}
+HOURLY_WINDOWS = {1440: "1 giorno", 4320: "3 giorni", 10080: "7 giorni"}
+DAILY_WINDOWS = {1440: "1 giorno", 10080: "7 giorni", 21600: "15 giorni", 43200: "30 giorni"}
 
 
 @dataclass
@@ -32,10 +35,10 @@ class Monitor:
     period: int = 300
     port: str | None = None
     latest: float | None = None
-    raw: deque = field(default_factory=lambda: deque(maxlen=1800))
-    base: deque = field(default_factory=lambda: deque(maxlen=1500))
-    hourly: deque = field(default_factory=lambda: deque(maxlen=1000))
-    daily: deque = field(default_factory=lambda: deque(maxlen=730))
+    raw: deque[tuple[datetime, float]] = field(default_factory=deque)
+    base: deque[Value] = field(default_factory=deque)
+    hourly: deque[Value] = field(default_factory=deque)
+    daily: deque[Value] = field(default_factory=deque)
     _buffer: list = field(default_factory=list)
     _hour: list = field(default_factory=list)
     _day: list = field(default_factory=list)
@@ -77,6 +80,21 @@ class Monitor:
                 self.base.append(item)
                 self._buffer.clear(); self._base_start = at
                 self._add_hour(item)
+            self._prune_history(at)
+
+    def _prune_history(self, now: datetime) -> None:
+        cutoff = now - timedelta(minutes=max(SHORT_WINDOWS))
+        while self.raw and self.raw[0][0] < cutoff:
+            self.raw.popleft()
+        for history, windows in (
+            (self.base, SHORT_WINDOWS), (self.hourly, HOURLY_WINDOWS), (self.daily, DAILY_WINDOWS),
+        ):
+            cutoff = now - timedelta(minutes=max(windows))
+            while history:
+                oldest = history[0]
+                if oldest.timestamp + timedelta(seconds=oldest.seconds) > cutoff:
+                    break
+                history.popleft()
 
     def _add_hour(self, item: Value) -> None:
         if self._hour_start is None: self._hour_start = item.timestamp
@@ -119,10 +137,13 @@ class Monitor:
 
     def snapshot(self):
         with self._lock:
+            self._prune_history(datetime.now())
             return self.latest, self.port, self.low, self.high, list(self.raw), list(self.base), list(self.hourly), list(self.daily)
 
     def csv(self) -> bytes:
-        with self._lock: rows = [("LAeqT", x) for x in self.base] + [("LAeq 1h", x) for x in self.hourly] + [("LAeq giornaliero", x) for x in self.daily]
+        with self._lock:
+            self._prune_history(datetime.now())
+            rows = [("LAeqT", x) for x in self.base] + [("LAeq 1h", x) for x in self.hourly] + [("LAeq giornaliero", x) for x in self.daily]
         out = io.StringIO(newline=""); writer = csv.writer(out, delimiter=";")
         writer.writerow(["timestamp", "aggregazione", "laeq_dB", "durata_s"])
         for name, item in rows:
@@ -252,22 +273,20 @@ def page():
                     low = ui.number("Soglia 1 [dB]", value=80, min=0, max=160).props("outlined dense").classes("min-w-0")
                     high = ui.number("Soglia 2 [dB]", value=100, min=0, max=160).props("outlined dense").classes("min-w-0")
                     period = ui.select({60:"1 minuto",300:"5 minuti",900:"15 minuti",1800:"30 minuti"}, value=300, label="Tempo di integrazione (T)").props("outlined dense").classes("col-span-2 min-w-0")
-                time_window = ui.select(
-                    {0: "Tutti i dati disponibili", 5: "Ultimi 5 minuti",
-                     15: "Ultimi 15 minuti", 60: "Ultima ora", 1440: "Ultime 24 ore"},
-                    value=0, label="Finestra temporale dei grafici",
-                ).props("outlined dense").classes("w-full")
-
-        def make_chart(title: str, color: str, *, live: bool = False):
+        def make_chart(title: str, color: str, windows: dict[int, str], *, live: bool = False):
             with ui.card().classes("dashboard-card surface chart-card"):
-                ui.label(title).classes("panel-title")
+                with ui.row().classes("w-full items-center justify-between gap-2"):
+                    ui.label(title).classes("panel-title")
+                    window = ui.select(
+                        windows, value=min(windows), label="Finestra temporale",
+                    ).props("outlined dense").classes("w-40 max-w-full")
                 series = {
                     "type": "line", "data": [], "smooth": True, "showSymbol": True,
                     "symbolSize": 5, "lineStyle": {"width": 2},
                 }
                 if not live:
                     series["itemStyle"] = {"color": color}
-                return ui.echart({
+                chart = ui.echart({
                     "animation": not live,
                     "color": [color],
                     "tooltip": {"trigger": "item" if live else "axis", "confine": True},
@@ -278,11 +297,12 @@ def page():
                               "splitLine": {"lineStyle": {"color": "#e6eef0"}}},
                     "series": spl_series([], (monitor.low, monitor.high)) if live else [series],
                 }).classes("chart-canvas")
+                return chart, window
         with ui.element("div").classes("chart-grid"):
-            raw_chart = make_chart("SPL in tempo reale", "#0d827b", live=True)
-            base_chart = make_chart("LAeq,cycle", "#0d6b66")
-            hourly_chart = make_chart("LAeq 1 ora", "#1565c0")
-            daily_chart = make_chart("LAeq giornaliero", "#f59e0b")
+            raw_chart, raw_window = make_chart("SPL in tempo reale", "#0d827b", SHORT_WINDOWS, live=True)
+            base_chart, base_window = make_chart("LAeq,cycle", "#0d6b66", SHORT_WINDOWS)
+            hourly_chart, hourly_window = make_chart("LAeq 1 ora", "#1565c0", HOURLY_WINDOWS)
+            daily_chart, daily_window = make_chart("LAeq giornaliero", "#f59e0b", DAILY_WINDOWS)
     def do_connect():
         if not selector.value: ui.notify("Seleziona una porta COM", type="warning"); return
         try: monitor.connect(selector.value); ui.notify(f"Connesso a {selector.value}", type="positive")
@@ -324,22 +344,20 @@ def page():
                 if thresholds is not None:
                     chart.run_chart_method("dispatchAction", {"type": "hideTip"})
         now = datetime.now()
-        cutoff = now - timedelta(minutes=time_window.value) if time_window.value else None
-        raw_values = raw or ([(now, latest)] if latest is not None else [])
-        if cutoff is not None:
-            raw_values = [(timestamp, db) for timestamp, db in raw_values if cutoff <= timestamp <= now]
+        cutoff = now - timedelta(minutes=raw_window.value)
+        raw_values = [(timestamp, db) for timestamp, db in raw if cutoff <= timestamp <= now]
 
-        def visible_laeq(values: list[Value]) -> list[tuple[datetime, float]]:
+        def visible_laeq(values: list[Value], minutes: int) -> list[tuple[datetime, float]]:
+            cutoff = now - timedelta(minutes=minutes)
             return [
                 (item.timestamp, item.db) for item in values
-                if cutoff is None
-                or (item.timestamp <= now and item.timestamp + timedelta(seconds=item.seconds) > cutoff)
+                if item.timestamp <= now and item.timestamp + timedelta(seconds=item.seconds) > cutoff
             ]
 
         update_chart(raw_chart, raw_values, thresholds=(first, second))
-        update_chart(base_chart, visible_laeq(base))
-        update_chart(hourly_chart, visible_laeq(hourly))
-        update_chart(daily_chart, visible_laeq(daily))
+        update_chart(base_chart, visible_laeq(base, base_window.value))
+        update_chart(hourly_chart, visible_laeq(hourly, hourly_window.value))
+        update_chart(daily_chart, visible_laeq(daily, daily_window.value))
         new_ports = available_ports()
         if new_ports != selector.options: selector.options = new_ports; selector.update()
     ui.timer(1.0, refresh)
