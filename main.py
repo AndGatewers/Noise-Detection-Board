@@ -17,8 +17,10 @@ from serial.tools import list_ports
 SPL = re.compile(r"\[SPL:\s*([0-9]+(?:[.,][0-9]+)?)\s*dB\]", re.I)
 BAUDRATE = 115200
 SHORT_WINDOWS = {5: "5 minuti", 15: "15 minuti", 60: "1 ora"}
+SPL_WINDOWS = {1: "1 minuto", **SHORT_WINDOWS}
 HOURLY_WINDOWS = {1440: "1 giorno", 4320: "3 giorni", 10080: "7 giorni"}
 DAILY_WINDOWS = {1440: "1 giorno", 10080: "7 giorni", 21600: "15 giorni", 43200: "30 giorni"}
+SERIAL_LOG_LIMIT = 1000
 
 
 @dataclass
@@ -39,6 +41,8 @@ class Monitor:
     base: deque[Value] = field(default_factory=deque)
     hourly: deque[Value] = field(default_factory=deque)
     daily: deque[Value] = field(default_factory=deque)
+    _serial_log: deque[tuple[int, str]] = field(default_factory=lambda: deque(maxlen=SERIAL_LOG_LIMIT))
+    _log_sequence: int = 0
     _buffer: list = field(default_factory=list)
     _hour: list = field(default_factory=list)
     _day: list = field(default_factory=list)
@@ -83,7 +87,7 @@ class Monitor:
             self._prune_history(at)
 
     def _prune_history(self, now: datetime) -> None:
-        cutoff = now - timedelta(minutes=max(SHORT_WINDOWS))
+        cutoff = now - timedelta(minutes=max(SPL_WINDOWS))
         while self.raw and self.raw[0][0] < cutoff:
             self.raw.popleft()
         for history, windows in (
@@ -130,10 +134,19 @@ class Monitor:
             try:
                 with self._lock: connection = self._serial
                 if not connection: return
-                match = SPL.search(connection.readline().decode(errors="ignore"))
+                line = connection.readline().decode(errors="ignore").rstrip("\r\n")
+                if line:
+                    with self._lock:
+                        self._log_sequence += 1
+                        self._serial_log.append((self._log_sequence, line))
+                match = SPL.search(line)
                 if match: self.add(float(match.group(1).replace(",", ".")))
             except (serial.SerialException, OSError):
                 self.disconnect(); return
+
+    def serial_log_since(self, sequence: int) -> list[tuple[int, str]]:
+        with self._lock:
+            return [entry for entry in self._serial_log if entry[0] > sequence]
 
     def clear_measurements(self) -> None:
         with self._lock:
@@ -292,8 +305,14 @@ def page():
                 with ui.element("div").classes("grid w-full grid-cols-2 gap-3"):
                     low = ui.number("Soglia 1 [dB]", value=80, min=0, max=160).props("outlined dense").classes("min-w-0")
                     high = ui.number("Soglia 2 [dB]", value=100, min=0, max=160).props("outlined dense").classes("min-w-0")
-                    period = ui.select({60:"1 minuto",300:"5 minuti",900:"15 minuti",1800:"30 minuti"}, value=300, label="Tempo di integrazione (T)").props("outlined dense").classes("col-span-2 min-w-0")
+                    integration_periods = {60: "1 minuto", **{minutes * 60: f"{minutes} minuti" for minutes in range(2, 11)}}
+                    period = ui.select(
+                        integration_periods, value=300, label="Tempo di integrazione (T)",
+                    ).props("outlined dense").classes("col-span-2 min-w-0")
             with ui.column().classes("mt-auto w-full gap-2"):
+                ui.button("Mostra log", icon="terminal").props(
+                    'href="/log" target="_blank" rel="noopener" outline color=primary no-caps',
+                ).classes("w-full")
                 clear_charts = ui.button("Pulisci grafici", icon="cleaning_services").props(
                     "outline color=primary no-caps",
                 ).classes("w-full")
@@ -328,7 +347,7 @@ def page():
                 }).classes("chart-canvas")
                 return chart, window
         with ui.element("div").classes("chart-grid"):
-            raw_chart, raw_window = make_chart("SPL in tempo reale", "#0d827b", SHORT_WINDOWS, live=True)
+            raw_chart, raw_window = make_chart("SPL in tempo reale", "#0d827b", SPL_WINDOWS, live=True)
             base_chart, base_window = make_chart("LAeq,cycle", "#0d6b66", SHORT_WINDOWS)
             hourly_chart, hourly_window = make_chart("LAeq 1 ora", "#1565c0", HOURLY_WINDOWS)
             daily_chart, daily_window = make_chart("LAeq giornaliero", "#f59e0b", DAILY_WINDOWS)
@@ -400,5 +419,42 @@ def page():
 
     clear_charts.on_click(clear_chart_view)
     ui.timer(1.0, refresh)
+
+@ui.page("/log", title="Log seriale · Noise Detection Board")
+def serial_log_page():
+    ui.add_head_html("""
+        <style>
+            .serial-log .q-scrollarea__bar--v {
+                width: 10px;
+                background: #334155;
+            }
+            .serial-log .q-scrollarea__thumb--v {
+                width: 10px;
+                background: #94a3b8;
+                border-radius: 5px;
+            }
+        </style>
+    """)
+    with ui.column().classes("w-full gap-3"):
+        ui.label("Log seriale").classes("text-xl font-bold")
+        status = ui.label("In attesa di dati dalla seriale").classes("text-grey-7")
+        output = ui.log(max_lines=SERIAL_LOG_LIMIT).props("visible").classes(
+            "serial-log w-full bg-slate-950 text-slate-100 font-mono text-sm rounded-lg",
+        ).style("height: calc(100dvh - 7rem)")
+
+    sequence = 0
+
+    def refresh_log():
+        nonlocal sequence
+        lines = monitor.serial_log_since(sequence)
+        if lines:
+            for _, line in lines:
+                output.push(line, classes="pl-3 pr-6 whitespace-pre-wrap break-words")
+            sequence = lines[-1][0]
+            status.text = f"Ultime {SERIAL_LOG_LIMIT} righe disponibili"
+
+    refresh_log()
+    ui.timer(0.5, refresh_log)
+
 
 ui.run(title="Noise Detection Board", favicon="🎚️")
