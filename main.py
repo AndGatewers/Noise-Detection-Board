@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import math
+import os
 import re
 import threading
 from collections import deque
@@ -462,4 +463,36 @@ def serial_log_page():
 
 
 app.add_static_files("/manual", Path(__file__).resolve().parent / "manual")
-ui.run(title="Noise Detection Board", favicon="🎚️")
+
+
+def run_dashboard() -> None:
+    if os.name != "nt":
+        ui.run(title="Noise Detection Board", favicon="🎚️", reload=False)
+        return
+
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create_mutex = kernel32.CreateMutexW
+    create_mutex.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    create_mutex.restype = wintypes.HANDLE
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = (wintypes.HANDLE,)
+    close_handle.restype = wintypes.BOOL
+
+    already_exists = 183  # ERROR_ALREADY_EXISTS
+    mutex = create_mutex(None, False, r"Local\Gatewers.NoiseDetectionBoard")
+    error = ctypes.get_last_error()
+    if not mutex:
+        raise ctypes.WinError(error)
+    try:
+        if error == already_exists:
+            raise SystemExit("Noise Detection Board è già in esecuzione.")
+        ui.run(title="Noise Detection Board", favicon="🎚️", reload=False)
+    finally:
+        close_handle(mutex)
+
+
+if __name__ == "__main__":
+    run_dashboard()
