@@ -21,7 +21,7 @@ BAUDRATE = 115200
 SHORT_WINDOWS = {5: "5 minuti", 15: "15 minuti", 60: "1 ora"}
 SPL_WINDOWS = {1: "1 minuto", **SHORT_WINDOWS}
 HOURLY_WINDOWS = {1440: "1 giorno", 4320: "3 giorni", 10080: "7 giorni"}
-DAILY_WINDOWS = {1440: "1 giorno", 10080: "7 giorni", 21600: "15 giorni", 43200: "30 giorni"}
+DAILY_WINDOWS = {10080: "7 giorni", 21600: "15 giorni", 43200: "30 giorni"}
 SERIAL_LOG_LIMIT = 1000
 
 
@@ -326,12 +326,16 @@ def page():
                     'href="/manual/index.html" target="_blank" rel="noopener" flat color=primary no-caps',
                 ).classes("mt-3 w-full")
 
-        def make_chart(title: str, color: str, windows: dict[int, str], *, live: bool = False):
+        def make_chart(
+            title: str, color: str, windows: dict[int, str],
+            *, live: bool = False, default_window: int | None = None,
+        ):
             with ui.card().classes("dashboard-card surface chart-card"):
                 with ui.row().classes("w-full items-center justify-between gap-2"):
                     ui.label(title).classes("panel-title")
                     window = ui.select(
-                        windows, value=min(windows), label="Finestra temporale",
+                        windows, value=min(windows) if default_window is None else default_window,
+                        label="Finestra temporale",
                     ).props("outlined dense").classes("w-40 max-w-full")
                 series = {
                     "type": "line", "data": [], "smooth": True, "showSymbol": True,
@@ -353,7 +357,7 @@ def page():
                 return chart, window
         with ui.element("div").classes("chart-grid"):
             raw_chart, raw_window = make_chart("SPL in tempo reale", "#0d827b", SPL_WINDOWS, live=True)
-            base_chart, base_window = make_chart("LAeq,cycle", "#0d6b66", SHORT_WINDOWS)
+            base_chart, base_window = make_chart("LAeq,cycle", "#0d6b66", SHORT_WINDOWS, default_window=60)
             hourly_chart, hourly_window = make_chart("LAeq 1 ora", "#1565c0", HOURLY_WINDOWS)
             daily_chart, daily_window = make_chart("LAeq giornaliero", "#f59e0b", DAILY_WINDOWS)
     def do_connect():
